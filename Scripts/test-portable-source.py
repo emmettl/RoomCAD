@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 import shutil
 import unittest
-from portable_source import ROOT, reviewed_change, source_before_split
+from portable_source import ROOT, reviewed_change, source_before_split, verify
 
 
 class PortableSourceTests(unittest.TestCase):
@@ -48,6 +48,33 @@ class PortableSourceTests(unittest.TestCase):
             # Back to the rendering bands, open below 63 Hz and above 8 kHz.
             (root/path).write_text(text.replace('measuredOctaveBand','octaveBand'))
             with self.assertRaises(AssertionError): reviewed_change(root,path)
+
+    def test_only_the_application_is_free(self):
+        """A new or changed app file passes; the same done to acoustics, documents, audition or the CLI does not."""
+        def append(path): return lambda root: (root/path).write_text((root/path).read_text()+'\nlet unreviewed = 1\n')
+        def create(path): return lambda root: ((root/path).parent.mkdir(exist_ok=True),(root/path).write_text('let unreviewed = 1\n'))
+        cases=[
+            (append('Sources/RoomCAD/RoomView3D.swift'),True),
+            (create('Sources/RoomCAD/New/Unreviewed.swift'),True),
+            (create('Sources/AcousticModel/Unreviewed.swift'),False),
+            (create('Sources/AcousticCore/Unreviewed.swift'),False),
+            (create('Sources/RoomDocument/Unreviewed.swift'),False),
+            (create('Sources/RoomCADExtra/Unreviewed.swift'),False),
+            (append('Sources/AcousticCore/WaveSolver.swift'),False),
+            (append('Sources/RoomDocument/RoomProject.swift'),False),
+            (append('Sources/Audition/Exports.swift'),False),
+            (append('Sources/acousticbench/main.swift'),False),
+        ]
+        for index,(change,accepted) in enumerate(cases):
+            with self.subTest(case=index), tempfile.TemporaryDirectory() as temporary:
+                root=Path(temporary)
+                (root/'.git').symlink_to(ROOT/'.git',target_is_directory=True)
+                for name in ['LICENSE','Package.resolved']: shutil.copyfile(ROOT/name,root/name)
+                shutil.copytree(ROOT/'Sources',root/'Sources')
+                change(root)
+                if accepted: verify(root)
+                else:
+                    with self.assertRaises(AssertionError): verify(root)
 
 
 if __name__=='__main__': unittest.main()
