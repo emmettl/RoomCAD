@@ -5,6 +5,12 @@
         "reason": "Edit extruded pieces and intersections in the inspector: HallPiece.materials, addingPoint() and removingLastPoint()",
         "sha256": "2bb6c735bc78ef61395433624f4a0a8510c170fbdc71c8fd9e18c7883ef2418b"
       }
+    ],
+    "Sources/AcousticCore/SharedWaveSimulation.swift": [
+      {
+        "reason": "Prepare the app's display-only wave run from a source and receivers, without opening the grid layout",
+        "sha256": "f333dc5a2beddc40a8ec06d9a9b1919becd2dccb61e27b5859399756ba2a3fde"
+      }
     ]
   },
   "changes": {

@@ -50,7 +50,7 @@ Mutation tests reject changed density factors, constructor assignments, fitting
 coordinates and saved generator identifiers.
 
 The application itself, `Sources/RoomCAD`, is free to change: it draws and edits rooms, and
-neither computes nor saves a response. (Other gates still pin its `CalibrationSection.swift`.)
+neither computes nor saves a response. Its wave display is a separate solver run, for drawing only. (Other gates still pin its `CalibrationSection.swift`.)
 The guard keeps every other production file byte-identical to that revision, so
 a change made after the split is admitted only once reviewed, in
 `Scripts/split/reviewed.json`. Each entry pins the SHA-256 of a change's exact Swift

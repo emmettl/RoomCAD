@@ -35,7 +35,7 @@ protocol MetalSimulation: Sendable {
 ///
 /// The time step is the audio sample period times a power of two, so the solver's spectrum lines up
 /// bin for bin with the audio spectrum.
-struct WaveSolver {
+package struct WaveSolver {
     let room: ShoeboxRoom
     let sampleRate: Int
     /// Highest frequency the solver must resolve accurately: the top of the crossover's transition.
@@ -45,7 +45,7 @@ struct WaveSolver {
     let openings: [Opening]
     /// Octave bands whose mean absorption sets each wall's impedance; nil means all the bands the solver
     /// covers. `responses` runs once per group of bands with the same impedances.
-    var impedanceBands: [Int]?
+    package var impedanceBands: [Int]?
     /// Where to run: the GPU when there is one, or the CPU.
     var engine = Engine.automatic
     // Application products require the released shared masked backend. Frozen numerical
@@ -104,19 +104,19 @@ struct WaveSolver {
     var gpuDelay: TimeInterval = 0
 
     /// Grid points per wavelength at `topFrequency`.
-    static let pointsPerWavelength = 10.0
+    package static let pointsPerWavelength = 10.0
     /// Fraction of the stability limit used for the time step.
-    static let courantSafety = 0.95
+    package static let courantSafety = 0.95
 
     /// Cells along each axis.
-    let cells: SIMD3<Int>
+    package let cells: SIMD3<Int>
     /// Cell size along each axis, in metres, so the cells exactly fill the room.
-    let spacing: SIMD3<Double>
+    package let spacing: SIMD3<Double>
     /// Audio samples per solver step, a power of two.
     let decimation: Int
-    var timeStep: Double { Double(decimation) / Double(sampleRate) }
+    package var timeStep: Double { Double(decimation) / Double(sampleRate) }
 
-    init(
+    package init(
         room: ShoeboxRoom, sampleRate: Int, topFrequency: Double, atmosphere: Atmosphere,
         openings: [Opening] = []
     ) {
