@@ -93,7 +93,7 @@ enum WaveShader {
                 float p = pressure(wave, eye + direction * (start + (i + offset) * stride), u);
                 float crest = smoothstep(0.22, 0.95, p);
                 float trough = smoothstep(0.30, 0.95, -p);
-                float amount = (crest * 0.26 + trough * 0.03) * u.room.w * stride;
+                float amount = (crest * 0.40 + trough * 0.03) * u.room.w * stride;
                 glow += clear * amount * (crest > trough ? float3(0.74, 0.92, 1.0) : float3(0.30, 0.38, 0.95));
                 clear *= 1 - min(amount * 0.75, 1.0);
             }
@@ -112,7 +112,7 @@ enum WaveShader {
             float high = max(p, 0.0);
             float low = max(-p, 0.0);
             colour = mix(
-                colour, float3(0.70, 0.90, 1.0) * (0.30 + 0.95 * light), smoothstep(0.12, 0.95, high) * 0.86);
+                colour, float3(0.70, 0.90, 1.0) * (0.30 + 0.95 * light), smoothstep(0.12, 0.95, high) * 0.70);
             colour = mix(
                 colour, float3(0.10, 0.13, 0.36) * (0.3 + 1.3 * light), min(pow(low, 1.4) * 0.8, 0.6));
             if (u.eye.w >= 0 && abs(in.pick - u.eye.w) < 0.5) {
