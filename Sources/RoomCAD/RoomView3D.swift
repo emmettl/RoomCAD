@@ -127,7 +127,7 @@ final class RoomViewport: OrbitControlling {
             SIMD3<Float>(i & 1 == 0 ? 0 : size.x, i & 2 == 0 ? 0 : size.y, i & 4 == 0 ? 0 : size.z)
         }
         /// The corners' extent across the view, or nil if any is behind the camera.
-        func extent() -> (low: SIMD2<Float>, high: SIMD2<Float>)? {
+        func extent(_ camera: OrbitCamera) -> (low: SIMD2<Float>, high: SIMD2<Float>)? {
             let projection = MeshRenderer.viewProjection(camera, aspectRatio: aspectRatio)
             var low = SIMD2<Float>(repeating: .infinity)
             var high = -low
@@ -140,17 +140,24 @@ final class RoomViewport: OrbitControlling {
             }
             return (low, high)
         }
-        camera.distance = max(0.5 * simd_length(size), 3)
-        while camera.distance < 600 {
-            if let (low, high) = extent() {
-                // Near corners spread further than far ones, so the room's middle is not the picture's.
-                let shift = (low + high) / 2 * camera.distance * tan(camera.fieldOfView / 2)
-                let forward = simd_normalize(camera.target - camera.eye)
-                let right = simd_normalize(simd_cross(forward, SIMD3(0, 0, 1)))
-                camera.target += right * shift.x * aspectRatio + simd_cross(right, forward) * shift.y
-            }
-            if let (low, high) = extent(), low.min() >= -0.85, high.max() <= 0.85 { break }
-            camera.distance *= 1.03
+        /// Near corners spread further than far ones, so the room's middle is not the picture's.
+        func centre(_ camera: inout OrbitCamera) {
+            guard let (low, high) = extent(camera) else { return }
+            let shift = (low + high) / 2 * camera.distance * tan(camera.fieldOfView / 2)
+            let forward = simd_normalize(camera.target - camera.eye)
+            let right = simd_normalize(simd_cross(forward, SIMD3(0, 0, 1)))
+            camera.target += right * shift.x * aspectRatio + simd_cross(right, forward) * shift.y
+        }
+        // Come in from far away, where centring is exact, a little at a time. Centring from close by
+        // overshoots, as the nearest corners then spread so much more than the others.
+        camera.distance = min(max(3 * simd_length(size) / min(aspectRatio, 1), 3), 600)
+        centre(&camera)
+        while camera.distance > 3 {
+            var closer = camera
+            closer.distance /= 1.03
+            centre(&closer)
+            guard let (low, high) = extent(closer), low.min() >= -0.85, high.max() <= 0.85 else { break }
+            camera = closer
         }
         return camera
     }
