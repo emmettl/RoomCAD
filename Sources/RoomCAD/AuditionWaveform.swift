@@ -82,7 +82,7 @@ struct AuditionWaveform: View {
                 lineWidth: max(1, size.width / CGFloat(count)))
             context.draw(
                 Text(lane.name).font(.caption2.bold()).foregroundStyle(lane.color),
-                at: CGPoint(x: 6, y: top + 4), anchor: .topLeading)
+                at: CGPoint(x: 6, y: top + 1), anchor: .topLeading)
             if index > 0 {
                 var divider = Path()
                 divider.move(to: CGPoint(x: 0, y: top))

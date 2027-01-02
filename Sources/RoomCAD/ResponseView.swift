@@ -9,7 +9,7 @@ struct EnvelopeChart: View {
 
     var body: some View {
         Canvas { context, size in
-            let left: CGFloat = 36
+            let left: CGFloat = 42
             let bottom: CGFloat = 18
             let plot = CGRect(x: left, y: 4, width: size.width - left - 8, height: size.height - bottom - 4)
             var grid = Path()
@@ -61,7 +61,7 @@ struct SpectrumChart: View {
 
     var body: some View {
         Canvas { context, size in
-            let left: CGFloat = 36
+            let left: CGFloat = 42
             let bottom: CGFloat = 18
             let plot = CGRect(x: left, y: 4, width: size.width - left - 8, height: size.height - bottom - 4)
             let frequencies = ResponseSummary.spectrumFrequencies
@@ -124,7 +124,7 @@ struct EarlyChart: View {
 
     var body: some View {
         Canvas { context, size in
-            let left: CGFloat = 36
+            let left: CGFloat = 42
             let bottom: CGFloat = 18
             let plot = CGRect(x: left, y: 4, width: size.width - left - 8, height: size.height - bottom - 4)
             let duration = summary.earlyDuration

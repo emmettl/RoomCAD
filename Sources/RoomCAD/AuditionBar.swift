@@ -33,7 +33,10 @@ struct AuditionBar: View {
             .disabled(busy && !player.isPlaying)
             .help("Play or pause (Space). A response being updated takes over when it is ready.")
             VStack(alignment: .leading, spacing: 2) {
-                Picker("Clip", selection: $player.clipID) {
+                // Until one is chosen, the player uses the first clip.
+                Picker(
+                    "Clip", selection: Binding(get: { player.clip?.id }, set: { player.clipID = $0 })
+                ) {
                     ForEach(player.clips) { clip in Text(clip.name).tag(Optional(clip.id)) }
                 }
                 .labelsHidden()
