@@ -73,8 +73,15 @@ script before an archive is written.
 
 ## The window
 
-- **Plan and Section, or 3D.** A switch above the drawings chooses between them.
-- **3D.** The room as a cutaway, rendered with Metal:
+The room fills the window, with listening controls beneath it. Three views share the space, chosen in
+the toolbar or with Command-1 to Command-3: **Whole Room**, **From the Seat**, and **Plan and Section**.
+**Response** opens the charts, decay times and diagnostics beneath the room, and **Inspector** opens
+every setting beside it. Both start hidden, and stay as last left.
+
+- **From the Seat.** The room from between the receivers, or from the first if they are over 1.5 m
+  apart, facing the source. Dragging turns the head, and pinching or scrolling the wheel narrows or
+  widens the view. Everything that can be clicked or dragged outside can be here too.
+- **Whole Room.** The room as a cutaway, rendered with Metal:
   - its surfaces are coloured by material, and the walls nearest the camera are left out, so the
     inside shows from any side;
   - open faces and openings are translucent green, and fitted zones translucent brown boxes;
@@ -82,9 +89,10 @@ script before an archive is written.
     line along its aim;
   - drag to orbit, shift-drag or right-drag to pan, and pinch or scroll to zoom; **Reset View**
     frames the room again;
-  - a click selects a surface, zone, source or receiver, highlights it in orange, and names it in a
-    caption: a surface's material, area, and absorption and scattering at 1 kHz;
-  - with a surface selected, **Material** beside the caption gives it a published material's
+  - a click selects a surface, zone, source or receiver and highlights it in orange. A caption names a
+    point, zone or opening. A surface gets a card with its material, area, scattering at 1 kHz and, as
+    bars, its absorption in each octave band;
+  - the material's name on the card is a menu, which gives the surface a published material's
     absorption, and its scattering where one is assigned (see
     [Material presets](#material-presets)); otherwise it keeps the surface's scattering;
   - dragging the source or a receiver moves it across the room at its height, and with Option held,
@@ -126,10 +134,11 @@ script before an archive is written.
     Only a plane no piece lies on moves the mesh's corners, and the hall then stops keeping its
     pieces;
 
-  The view frames the room when it opens and when the room's size changes: from a three-quarter view
-  above, as close as it can be with every corner within the middle 85% of the view. Everything else
-  is edited in the inspector. The camera controls and renderer come from ContinuumKit, which BombCAD
-  also uses (see [the roadmap](roomcad-roadmap.md#architecture-and-sharing)).
+  The view frames the room when it opens and when the room's size changes, and when the window changes
+  shape if the camera has not been moved: from a three-quarter view above, centred, and as close as it
+  can be with every corner within the middle 85% of the view. Everything else
+  is edited in the inspector. The camera controls come from ContinuumKit, which BombCAD
+  also uses; `RoomRenderer.swift` draws (see [the roadmap](roomcad-roadmap.md#architecture-and-sharing)).
 - **Watch a Pulse.** In the 3D view, a low pulse leaves the source and crosses the room, far slower
   than life:
   - the air glows where the pressure is high, and so do the surfaces it reaches, which turn deep blue
@@ -143,7 +152,7 @@ script before an archive is written.
   - each moment is brightened on its own scale, so quiet reflections show. Fitted zones do not scatter
     it, because the wave solver does not model them;
   - `Sources/RoomCAD/WaveDisplay` holds the run, which is also tested on Linux, and
-    `WaveRenderer.swift` the drawing.
+    `RoomRenderer.swift` the drawing.
 - **Plan and section.** Drawings of the room, looking down and looking north, with 1 m grid lines,
   the source in orange and receivers in blue. Drag a point to move it. Moves snap to centimetres and
   stay 5 cm inside the walls. A room of any shape (a mesh) is drawn as its outline edges projected

@@ -6,8 +6,8 @@ import SceneView
 import WaveDisplay
 import simd
 
-/// Layout matches `WaveUniforms` in `WaveShader`.
-private struct WaveUniforms {
+/// Layout matches `RoomUniforms` in `RoomShader`.
+private struct RoomUniforms {
     var viewProjection: simd_float4x4
     var eye: SIMD4<Float>
     var room: SIMD4<Float>
@@ -15,13 +15,14 @@ private struct WaveUniforms {
     var options: SIMD4<Float>
 }
 
-/// Draws the room with a wave crossing it: a glow through the air, and the pressure on its surfaces.
+/// Draws the room on a dark ground and, when there is one, a wave crossing it: a glow through the air,
+/// and the pressure on its surfaces.
 ///
-/// It draws the same geometry from the same camera as the plain view's `MeshRenderer`, darker, so that
-/// the wave is the brightest thing in the room. Each surface's pixels add up the glow of the air in front
-/// of them, so balconies and points hide what is behind them.
+/// The room dims for a wave, so that the wave is the brightest thing in it. Each surface's pixels add up
+/// the glow of the air in front of them, so balconies and points hide what is behind them. ContinuumKit's
+/// `MeshRenderer` gives the projection and the formats.
 @MainActor
-final class WaveRenderer {
+final class RoomRenderer {
     enum Failure: Error { case allocation(String) }
 
     static let background = MTLClearColor(red: 0.085, green: 0.088, blue: 0.10, alpha: 1)
@@ -30,6 +31,8 @@ final class WaveRenderer {
 
     let device: MTLDevice
     var highlighted: Int32?
+    /// Whether the room is darkened for a wave, whether or not there is one yet.
+    var isDimmed = false
     private let depthPipeline: MTLRenderPipelineState
     private let surfacePipeline: MTLRenderPipelineState
     private let translucentPipeline: MTLRenderPipelineState
@@ -49,7 +52,7 @@ final class WaveRenderer {
         let options = MTLCompileOptions()
         // The depth pass and the surfaces drawn over it must agree exactly.
         options.preserveInvariance = true
-        let library = try device.makeLibrary(source: WaveShader.source, options: options)
+        let library = try device.makeLibrary(source: RoomShader.source, options: options)
         func pipeline(vertex: String, fragment: String?, blended: Bool) throws -> MTLRenderPipelineState {
             let descriptor = MTLRenderPipelineDescriptor()
             descriptor.vertexFunction = library.makeFunction(name: vertex)
@@ -171,14 +174,14 @@ final class WaveRenderer {
         let room = cell * SIMD3<Float>(cells)
         // Dimming over the first part leaves the later, crowded reflections behind the fronts that made them.
         let strength = recording.map { Float(1 - 0.5 * min(max(time / (0.6 * $0.duration), 0), 1)) } ?? 0
-        var uniforms = WaveUniforms(
+        var uniforms = RoomUniforms(
             viewProjection: MeshRenderer.viewProjection(camera, aspectRatio: aspectRatio),
             eye: SIMD4(camera.eye, Float(highlighted ?? -1)),
             // The same number of wavefronts deep in a booth as in a hall looks as bright.
             room: SIMD4(room, 36 / max(simd_length(room), 0.1)),
-            cell: SIMD4(cell, strength), options: SIMD4(fraction, 2e-4, 0, 0))
-        encoder.setVertexBytes(&uniforms, length: MemoryLayout<WaveUniforms>.stride, index: 1)
-        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<WaveUniforms>.stride, index: 1)
+            cell: SIMD4(cell, strength), options: SIMD4(fraction, 2e-4, isDimmed ? 0 : 1, 0))
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<RoomUniforms>.stride, index: 1)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<RoomUniforms>.stride, index: 1)
         encoder.setFragmentTexture(recording == nil ? silence : textures[current], index: 0)
         encoder.setFrontFacing(.counterClockwise)
         if let (solid, count) = buffers[0] {

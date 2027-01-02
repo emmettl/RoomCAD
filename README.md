@@ -5,7 +5,7 @@ model and response files. See the [roadmap](docs/roomcad-roadmap.md) for what is
 
 | Module | Contents |
 |---|---|
-| RoomCAD | The document app: plan and section drawings, inspector, generation, auditioning, WAV export |
+| RoomCAD | The document app: the room in 3D and from the seat, plan and section drawings, inspector, generation, auditioning, WAV export |
 | Audition | macOS recording decoding and the credited bundled clips |
 | AuditionDSP | Portable generated clips, convolution previews, loudness matching and overviews |
 | RoomDocument | The versioned `.roomcad` format and response summaries |

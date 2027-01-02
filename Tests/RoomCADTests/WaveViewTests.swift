@@ -99,7 +99,8 @@ struct WaveViewTests {
     func drawing() throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let queue = try #require(device.makeCommandQueue())
-        let renderer = try WaveRenderer(device: device)
+        let renderer = try RoomRenderer(device: device)
+        renderer.isDimmed = true
         for id in ["living-room", "l-shaped-living-room", "raked-auditorium"] {
             let preset = try #require(RoomPresets.all.first { $0.id == id })
             let settings = preset.applied(to: RoomProject.starter)
