@@ -169,8 +169,8 @@ final class WaveRenderer {
         let cells = recording?.plan.cells ?? [1, 1, 1]
         let cell = SIMD3<Float>(recording?.plan.spacing ?? [1, 1, 1])
         let room = cell * SIMD3<Float>(cells)
-        // Dimming as it goes lets the later, crowded reflections recede.
-        let strength = recording.map { Float(1 - 0.3 * min(max(time / $0.duration, 0), 1)) } ?? 0
+        // Dimming over the first part leaves the later, crowded reflections behind the fronts that made them.
+        let strength = recording.map { Float(1 - 0.5 * min(max(time / (0.6 * $0.duration), 0), 1)) } ?? 0
         var uniforms = WaveUniforms(
             viewProjection: MeshRenderer.viewProjection(camera, aspectRatio: aspectRatio),
             eye: SIMD4(camera.eye, Float(highlighted ?? -1)),
