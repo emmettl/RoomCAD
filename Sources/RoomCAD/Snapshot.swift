@@ -2,6 +2,7 @@ import AcousticCore
 import AppKit
 import RoomDocument
 import SwiftUI
+import WaveDisplay
 
 /// Renders the starter room's drawings and a generated response offscreen, so the drawing code can be
 /// checked without a window: `RoomCAD --snapshot file.png [preset]`. Controls are not rendered.
@@ -27,7 +28,7 @@ enum Snapshot {
             player.seek(to: 1.5)
             let view = SnapshotView(
                 settings: settings, result: result, summary: ResponseSummary(result), player: player,
-                threeD: threeD(settings))
+                threeD: threeD(settings), wave: try wave(settings))
             let renderer = ImageRenderer(content: view)
             renderer.scale = 2
             guard let image = renderer.cgImage else { throw CocoaError(.fileWriteUnknown) }
@@ -58,12 +59,43 @@ private func threeD(_ settings: RoomResponseSettings) -> (image: CGImage, captio
     return (image, viewport.caption ?? "")
 }
 
+/// The pulse crossing the room at three moments, and how long it took to solve and to draw.
+@MainActor
+private func wave(_ settings: RoomResponseSettings) throws -> [(image: CGImage, caption: String)] {
+    let viewport = RoomViewport()
+    viewport.show(settings)
+    guard let device = viewport.device, let queue = viewport.commandQueue, let scene = viewport.scene else {
+        return []
+    }
+    let renderer = try WaveRenderer(device: device)
+    renderer.setGeometry(scene.geometry)
+    let started = ContinuousClock.now
+    guard let recording = try WaveRecorder.record(settings) else { return [] }
+    let solving = (ContinuousClock.now - started) / .milliseconds(1)
+    renderer.setRecording(recording)
+    return [0.12, 0.3, 0.7].compactMap { fraction in
+        let time = recording.duration * fraction
+        return renderer.snapshot(
+            commandQueue: queue, width: 1280, height: 800, camera: viewport.camera, time: time
+        )
+        .map { image, seconds in
+            func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(1))) }
+            let caption =
+                "Wave after \(number(time * 1000)) ms; solved in \(number(solving)) ms, drawn in "
+                + "\(number(seconds * 1000)) ms"
+            print(caption)
+            return (image, caption)
+        }
+    }
+}
+
 private struct SnapshotView: View {
     let settings: RoomResponseSettings
     let result: RoomResponse
     let summary: ResponseSummary
     let player: AuditionPlayer
     let threeD: (image: CGImage, caption: String)?
+    let wave: [(image: CGImage, caption: String)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -72,6 +104,15 @@ private struct SnapshotView: View {
                     Text("3D").font(.caption.bold()).foregroundStyle(.secondary)
                     Image(decorative: threeD.image, scale: 2).frame(width: 960, height: 440)
                     Text(threeD.caption).font(.caption)
+                }
+            }
+            HStack(spacing: 8) {
+                ForEach(wave.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Image(decorative: wave[index].image, scale: 1).resizable().frame(
+                            width: 314, height: 196)
+                        Text(wave[index].caption).font(.caption2)
+                    }
                 }
             }
             HStack(spacing: 0) {

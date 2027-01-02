@@ -4,10 +4,10 @@ import LinearAcoustics
 import simd
 
 /// App-owned conversion of the actual room layout, with no new geometry or pulse policy.
-struct SharedWavePreparation {
-    let grid: PreparedWaveGrid
-    let source: PreparedPressureSource
-    let observation: PreparedWaveObservation
+package struct SharedWavePreparation {
+    package let grid: PreparedWaveGrid
+    package let source: PreparedPressureSource
+    package let observation: PreparedWaveObservation
 
     init(
         solver: WaveSolver, layout: WaveSolver.GridLayout,
@@ -56,7 +56,7 @@ struct SharedWavePreparation {
             })
     }
 
-    var zeroFields: WaveInitialFields {
+    package var zeroFields: WaveInitialFields {
         let zero = [Float](repeating: 0, count: grid.cellCount)
         return WaveInitialFields(
             pressureOverDensity: zero, velocityX: zero, velocityY: zero, velocityZ: zero)
@@ -132,5 +132,17 @@ extension WaveSolver {
         var result = self
         result.maskedCPUBackend = SharedMaskedCPUSimulation()
         return result
+    }
+}
+
+/// The same preparation for the app's own display run, which never reaches a response.
+extension SharedWavePreparation {
+    package init(
+        solver: WaveSolver, source: SIMD3<Double>,
+        receivers: [(position: SIMD3<Double>, microphone: Microphone)]
+    ) throws {
+        try self.init(
+            solver: solver, layout: solver.gridLayout(source: source, receivers: receivers),
+            receivers: receivers)
     }
 }

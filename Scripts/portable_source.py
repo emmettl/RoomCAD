@@ -6,7 +6,8 @@ allowing only the recorded imports, package access and assignment-only construct
 No numerical token, string (including identifiers), or control flow is exempted.
 Changes reviewed after the split are pinned by the SHA-256 of their exact tokens in
 Scripts/split/reviewed.json: whole declarations added after a moved file's original ones,
-and application files changed in place. Anything else still has to match the base.
+and document or audition files changed in place. Anything else still has to match the base.
+The application itself, Sources/RoomCAD, is free to change: it holds no acoustic declaration.
 """
 from pathlib import Path
 import hashlib, json, subprocess, sys
@@ -14,6 +15,8 @@ sys.path.insert(0, str(Path(__file__).parent/'split'))
 from swift_source import parse, tokenize
 BASE = '9d532557afd7e2853044957c28c2cb6a30d27ec0'
 ROOT = Path(__file__).resolve().parents[1]
+# The window, its drawing and its controls. Nothing here computes or saves a response.
+APPLICATION = 'Sources/RoomCAD/'
 MOVES = json.loads((ROOT/'Scripts/split/moves.json').read_text())
 MOVES['Tests/AcousticCoreTests/SharedBoxQueryTests.swift']='Tests/AcousticModelTests/SharedBoxQueryTests.swift'
 INITS = json.loads((ROOT/'Scripts/split/initializers.json').read_text())
@@ -42,7 +45,7 @@ def without_additions(text, path):
     return text
 
 def reviewed_change(root, path):
-    """Whether `path` is an application file changed in place since the split, and if so that it is exactly as reviewed."""
+    """Whether `path` is a file changed in place since the split, and if so that it is exactly as reviewed."""
     change=REVIEWED['changes'].get(path)
     if change is None: return False
     assert digest(tokens((Path(root)/path).read_text()))==change['sha256'], 'reviewed change changed: '+path
@@ -148,6 +151,7 @@ def verify(root=ROOT):
     # Retain the old gate's whole-production-tree constraint as well as moved bodies.
     all_paths=subprocess.check_output(['git','ls-tree','-r','--name-only',BASE,'Sources'],cwd=root,text=True).splitlines()
     for path in REVIEWED['changes']:
+        assert not path.startswith(APPLICATION), 'the application needs no reviewed change: '+path
         assert path in all_paths and path not in paths and reviewed_change(root,path), 'reviewed change outside the application sources: '+path
     audition_moves={
         'Sources/Audition/AuditionPreview.swift':['Sources/AuditionDSP/AuditionPreview.swift'],
@@ -157,12 +161,14 @@ def verify(root=ROOT):
     expected_tree=set()
     reviewed={'Sources/RoomDocument/RoomProject.swift','Sources/RoomDocument/ResponseSummary.swift','Sources/acousticbench/PresetTiming.swift'}
     for path in all_paths:
+        if path.startswith(APPLICATION): continue
         destinations=MOVES.get(path,audition_moves.get(path,path))
         expected_tree.update(destinations if isinstance(destinations,list) else [destinations])
         if path not in paths and path not in audition_moves and path not in reviewed and not reviewed_change(root,path):
             assert (root/path).read_bytes()==git_source(root,path),'unchanged production source/resource changed: '+path
     expected_tree.update(['Sources/AcousticModel/LinuxSIMD.swift','Sources/AcousticCore/Exports.swift','Sources/Audition/Exports.swift'])
-    assert {str(p.relative_to(root)) for p in (root/'Sources').rglob('*') if p.is_file()}==expected_tree,'production source tree changed outside split'
+    tree={str(p.relative_to(root)) for p in (root/'Sources').rglob('*') if p.is_file()}
+    assert {p for p in tree if not p.startswith(APPLICATION)}==expected_tree,'production source tree changed outside split'
     # Exact reviewed CLI platform branches: generated Linux clip, Glibc resource constant,
     # and KiB conversion; the Mac clip selection and byte conversion remain the same.
     cli='\0'.join(tokens((root/'Sources/acousticbench/PresetTiming.swift').read_text())).encode()

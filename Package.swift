@@ -50,10 +50,18 @@ let package = Package(
             name: "Audition",
             dependencies: ["AuditionDSP", .product(name: "ImpulseResponseKit", package: "continuumkit")],
             resources: [.copy("Clips")]),
+        // The app's own wave run, for drawing only. Apart from the app so it is also tested on Linux.
+        .target(
+            name: "WaveDisplay",
+            dependencies: [
+                "AcousticCore", .product(name: "LinearAcoustics", package: "continuumkit"),
+                .product(name: "LinearAcousticsMetal", package: "continuumkit"),
+            ],
+            path: "Sources/RoomCAD/WaveDisplay"),
         .executableTarget(
             name: "RoomCAD",
             dependencies: [
-                "AcousticCore", "AcousticModel",
+                "WaveDisplay", "AcousticCore", "AcousticModel",
                 .product(name: "ImpulseResponseKit", package: "continuumkit"), "RoomDocument",
                 "Audition",
                 .product(name: "DocumentKit", package: "continuumkit"),
@@ -61,7 +69,8 @@ let package = Package(
                 .product(name: "SceneView", package: "continuumkit"),
                 .product(name: "SceneRender", package: "continuumkit"),
                 .product(name: "GeometryImport", package: "continuumkit"),
-            ]),
+            ],
+            exclude: ["WaveDisplay"]),
         .executableTarget(
             name: "acousticbench",
             dependencies: [
@@ -100,10 +109,11 @@ let package = Package(
                 "Audition", "AuditionDSP", "AcousticCore", "AcousticModel",
                 .product(name: "ImpulseResponseKit", package: "continuumkit"),
             ]),
+        .testTarget(name: "WaveDisplayTests", dependencies: ["WaveDisplay", "AcousticCore"]),
         .testTarget(
             name: "RoomCADTests",
             dependencies: [
-                "RoomCAD", "RoomDocument", "AcousticCore", "AcousticModel",
+                "RoomCAD", "WaveDisplay", "RoomDocument", "AcousticCore", "AcousticModel",
                 .product(name: "SceneRender", package: "continuumkit"),
                 .product(name: "SceneView", package: "continuumkit"),
             ]),

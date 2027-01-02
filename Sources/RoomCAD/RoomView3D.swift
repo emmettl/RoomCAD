@@ -18,6 +18,11 @@ final class RoomViewport: OrbitControlling {
     @ObservationIgnored private(set) lazy var renderer: MeshRenderer? = device.flatMap {
         try? MeshRenderer(device: $0)
     }
+    /// Made when a wave is first shown.
+    @ObservationIgnored private(set) lazy var waveRenderer: WaveRenderer? = device.flatMap {
+        try? WaveRenderer(device: $0)
+    }
+    let wave = WavePlayer()
     @ObservationIgnored private(set) lazy var commandQueue = device?.makeCommandQueue()
     @ObservationIgnored private var shown: RoomResponseSettings?
     /// The piece of air outlined, chosen in the inspector.
@@ -42,11 +47,24 @@ final class RoomViewport: OrbitControlling {
         let scene = RoomScene(settings: settings, highlighted: highlighted)
         self.scene = scene
         renderer?.setGeometry(scene.geometry)
+        if wave.isShown {
+            waveRenderer?.setGeometry(scene.geometry)
+            wave.update(settings)
+        }
         if framedSize != settings.room.size {
             framedSize = settings.room.size
             frame()
         }
         if let selected, !scene.contains(selected, settings: settings) { select(nil) }
+    }
+
+    /// Sends a pulse from the source and shows it crossing the room.
+    func watchWave() {
+        guard let shown, let scene, let waveRenderer else { return }
+        waveRenderer.setGeometry(scene.geometry)
+        waveRenderer.highlighted = selected?.pick
+        wave.onRecording = { [weak self] in self?.waveRenderer?.setRecording($0) }
+        wave.show(shown)
     }
 
     /// Frames the camera on the room from a three-quarter view above it.
@@ -79,6 +97,7 @@ final class RoomViewport: OrbitControlling {
     func select(_ item: RoomScene.Item?) {
         selected = item
         renderer?.highlighted = item?.pick
+        if wave.isShown { waveRenderer?.highlighted = item?.pick }
     }
 
     func click(ndc: SIMD2<Float>, aspectRatio: Float) {
@@ -325,41 +344,56 @@ struct RoomView3D: View {
                 Text("3D view needs a Metal device").foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            HStack(alignment: .bottom) {
-                HStack(spacing: 8) {
-                    Text(
-                        viewport.caption
-                            ?? "Drag to orbit, shift-drag to pan, pinch to zoom; click to select. Drag a point, zone or "
-                            + "opening to move it, with Option to raise or lower it, or with Command to resize it; "
-                            + "Command-drag a wall, floor or ceiling to push or pull it"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(viewport.caption == nil ? .secondary : .primary)
-                    if viewport.selectedMaterial != nil {
-                        Menu("Material") {
-                            ForEach(MaterialPresets.categories(of: MaterialPresets.absorption), id: \.self) {
-                                category in
-                                Menu(category) {
-                                    ForEach(MaterialPresets.absorption.filter { $0.category == category }) {
-                                        preset in
-                                        Button(preset.name) { viewport.applyToSelected(preset) }
+            VStack(alignment: .leading, spacing: 8) {
+                if viewport.wave.isShown {
+                    WaveBar(player: viewport.wave, listener: settings.receivers.first?.name ?? "")
+                }
+                HStack(alignment: .bottom) {
+                    HStack(spacing: 8) {
+                        Text(
+                            viewport.caption
+                                ?? "Drag to orbit, shift-drag to pan, pinch to zoom; click to select. Drag a point, zone or "
+                                + "opening to move it, with Option to raise or lower it, or with Command to resize it; "
+                                + "Command-drag a wall, floor or ceiling to push or pull it"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(viewport.caption == nil ? .secondary : .primary)
+                        if viewport.selectedMaterial != nil {
+                            Menu("Material") {
+                                ForEach(
+                                    MaterialPresets.categories(of: MaterialPresets.absorption), id: \.self
+                                ) {
+                                    category in
+                                    Menu(category) {
+                                        ForEach(MaterialPresets.absorption.filter { $0.category == category })
+                                        {
+                                            preset in
+                                            Button(preset.name) { viewport.applyToSelected(preset) }
+                                        }
                                     }
                                 }
                             }
+                            .menuStyle(.borderlessButton)
+                            .fixedSize()
+                            .help(
+                                "Give this surface a material with published absorption, and scattering where one is assigned"
+                            )
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .help(
-                            "Give this surface a material with published absorption, and scattering where one is assigned"
-                        )
                     }
+                    .padding(6)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                    Spacer()
+                    if !viewport.wave.isShown {
+                        Button("Watch a Pulse", systemImage: "dot.radiowaves.left.and.right") {
+                            viewport.watchWave()
+                        }
+                        .disabled(viewport.renderer == nil)
+                        .help("Watch a pulse of sound leave the source and cross the room, slowed down")
+                    }
+                    Button("Reset View", systemImage: "arrow.counterclockwise") { viewport.frame() }
+                        .labelStyle(.iconOnly)
+                        .help("Frame the whole room again")
                 }
-                .padding(6)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-                Spacer()
-                Button("Reset View", systemImage: "arrow.counterclockwise") { viewport.frame() }
-                    .labelStyle(.iconOnly)
-                    .help("Frame the whole room again")
             }
             .padding(8)
         }
@@ -368,11 +402,12 @@ struct RoomView3D: View {
             viewport.onEdit = { settings = $0 }
         }
         .onChange(of: settings) { viewport.show(settings, highlighted: highlightedPiece) }
+        .onDisappear { viewport.wave.close() }
         .onChange(of: highlightedPiece) { viewport.show(settings, highlighted: highlightedPiece) }
     }
 }
 
-/// The Metal view itself, redrawn only when something changes.
+/// The Metal view itself, redrawn when something changes, and continuously while a wave plays.
 private struct RoomMetalView: NSViewRepresentable {
     let viewport: RoomViewport
     let settings: RoomResponseSettings
@@ -393,8 +428,13 @@ private struct RoomMetalView: NSViewRepresentable {
 
     func updateNSView(_ view: OrbitControlView, context: Context) {
         // Settings, selection or a reset camera may have changed.
-        _ = (viewport.camera, viewport.selected, settings)
-        view.needsDisplay = true
+        let wave = viewport.wave
+        _ = (viewport.camera, viewport.selected, settings, wave.isShown, wave.recording?.duration, wave.time)
+        if view.isPaused == wave.isPlaying {
+            view.enableSetNeedsDisplay = !wave.isPlaying
+            view.isPaused = !wave.isPlaying
+        }
+        if view.isPaused { view.needsDisplay = true }
     }
 
     @MainActor
@@ -410,9 +450,17 @@ private struct RoomMetalView: NSViewRepresentable {
                 let drawable = view.currentDrawable, let descriptor = view.currentRenderPassDescriptor,
                 let commandBuffer = queue.makeCommandBuffer(), view.drawableSize.height > 0
             else { return }
-            renderer.encode(
-                into: commandBuffer, descriptor: descriptor, camera: viewport.camera,
-                aspectRatio: Float(view.drawableSize.width / view.drawableSize.height))
+            let aspectRatio = Float(view.drawableSize.width / view.drawableSize.height)
+            if viewport.wave.isShown, let waveRenderer = viewport.waveRenderer {
+                viewport.wave.tick(CACurrentMediaTime())
+                waveRenderer.encode(
+                    into: commandBuffer, descriptor: descriptor, camera: viewport.camera,
+                    aspectRatio: aspectRatio, time: viewport.wave.time)
+            } else {
+                renderer.encode(
+                    into: commandBuffer, descriptor: descriptor, camera: viewport.camera,
+                    aspectRatio: aspectRatio)
+            }
             commandBuffer.present(drawable)
             commandBuffer.commit()
         }

@@ -130,6 +130,20 @@ script before an archive is written.
   above, as close as it can be with every corner within the middle 85% of the view. Everything else
   is edited in the inspector. The camera controls and renderer come from ContinuumKit, which BombCAD
   also uses (see [the roadmap](roomcad-roadmap.md#architecture-and-sharing)).
+- **Watch a Pulse.** In the 3D view, a low pulse leaves the source and crosses the room, far slower
+  than life:
+  - the air glows where the pressure is high, and so do the surfaces it reaches, which turn deep blue
+    where it is low. The room is darkened while a wave is shown;
+  - a bar plays, pauses and replays it. Its strip shows the pressure at the first receiver and when
+    the direct sound is due; dragging along it scrubs;
+  - editing the room, its openings, the source or a receiver starts it again;
+  - it is a separate run of the wave solver on about half a million cells, whatever the room's size:
+    some 130 Hz and below in the shoebox hall, and 700 Hz in the living room. It never reaches the
+    response or an export;
+  - each moment is brightened on its own scale, so quiet reflections show. Fitted zones do not scatter
+    it, because the wave solver does not model them;
+  - `Sources/RoomCAD/WaveDisplay` holds the run, which is also tested on Linux, and
+    `WaveRenderer.swift` the drawing.
 - **Plan and section.** Drawings of the room, looking down and looking north, with 1 m grid lines,
   the source in orange and receivers in blue. Drag a point to move it. Moves snap to centimetres and
   stay 5 cm inside the walls. A room of any shape (a mesh) is drawn as its outline edges projected
@@ -470,7 +484,8 @@ saved again.
   - fitting absorption to a target reverberation time, and refusing to fit without one.
 
 The window itself has not been checked on screen; its layout and controls are unverified by eye.
-`RoomCAD --snapshot FILE.png [PRESET]` renders the starter room's 3D view, plan and section offscreen,
+`RoomCAD --snapshot FILE.png [PRESET]` renders the starter room's 3D view, a pulse crossing it at three
+moments, and its plan and section offscreen,
 or a preset's, given its identifier such as `raked-auditorium`. The 3D view is rendered from its
 starting camera with the first surface selected, and its caption below it. It also renders
 the audition waveform with its playhead, and a generated response's envelope, spectrum, early
