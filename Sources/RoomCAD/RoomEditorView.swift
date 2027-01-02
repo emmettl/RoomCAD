@@ -4,7 +4,21 @@ import RoomDocument
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// One document window: drawings, results and the inspector.
+/// How a window shows its room.
+enum RoomView: String, CaseIterable {
+    case whole, seat, plan
+
+    var title: String {
+        switch self {
+        case .whole: "Whole Room"
+        case .seat: "From the Seat"
+        case .plan: "Plan and Section"
+        }
+    }
+}
+
+/// One document window: the room, with listening controls beneath it. The inspector and the response's
+/// charts and figures open from the toolbar.
 struct RoomEditorView: View {
     @Binding var document: RoomCADFile
     let fileURL: URL?
@@ -14,12 +28,13 @@ struct RoomEditorView: View {
     @State private var playWhenGenerated = false
     @State private var spaceKey = SpaceKeyMonitor()
     @State private var chart = Chart.envelope
-    @State private var view = RoomView.drawings
+    @State private var view = RoomView.whole
+    @AppStorage("showsInspector") private var showsInspector = false
+    @AppStorage("showsResponse") private var showsResponse = false
     /// The piece of air chosen in the inspector, outlined in the 3D view.
     @State private var selectedPiece: UUID?
 
     enum Chart { case envelope, spectrum, early }
-    enum RoomView { case drawings, threeD }
 
     private var project: RoomProject { document.project }
 
@@ -32,37 +47,29 @@ struct RoomEditorView: View {
     }
 
     var body: some View {
-        HSplitView {
-            VSplitView {
-                VStack(spacing: 4) {
-                    Picker("View", selection: $view) {
-                        Text("Plan and Section").tag(RoomView.drawings)
-                        Text("3D").tag(RoomView.threeD)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 240)
-                    .padding(.top, 6)
-                    switch view {
-                    case .drawings:
-                        HStack(spacing: 0) {
-                            drawing(.plan)
-                            Divider()
-                            drawing(.elevation)
-                        }
-                    case .threeD:
-                        RoomView3D(settings: $document.project.settings, highlightedPiece: selectedPiece)
-                    }
-                }
-                .frame(minHeight: 260)
-                results
-                    .frame(minHeight: 220)
+        VStack(spacing: 0) {
+            room.frame(maxWidth: .infinity, minHeight: 280, maxHeight: .infinity)
+            if showsResponse {
+                Divider()
+                response.frame(height: 310)
             }
-            .frame(minWidth: 560)
-            RoomInspector(project: $document.project, selectedPiece: $selectedPiece)
-                .frame(minWidth: 300, idealWidth: 340, maxWidth: 440)
+            Divider()
+            listening
         }
+        .frame(minWidth: 760)
+        .inspector(isPresented: $showsInspector) {
+            RoomInspector(project: $document.project, selectedPiece: $selectedPiece)
+                .inspectorColumnWidth(min: 300, ideal: 340, max: 440)
+        }
+        .focusedSceneValue(\.roomView, $view)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("View", selection: $view) {
+                    ForEach(RoomView.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
             ToolbarItemGroup {
                 if editor.isGenerating {
                     ProgressView().controlSize(.small)
@@ -79,6 +86,12 @@ struct RoomEditorView: View {
                 Button("Export WAV…", systemImage: "square.and.arrow.up") { exportWAV() }
                     .keyboardShortcut("e", modifiers: .command)
                     .disabled(project.result == nil)
+                Toggle("Response", systemImage: "chart.xyaxis.line", isOn: $showsResponse)
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                    .help("Show or hide the response's charts and decay times")
+                Toggle("Inspector", systemImage: "sidebar.trailing", isOn: $showsInspector)
+                    .keyboardShortcut("i", modifiers: [.command, .option])
+                    .help("Show or hide every setting of the room")
             }
         }
         .background(WindowReader(monitor: spaceKey))
@@ -123,6 +136,37 @@ struct RoomEditorView: View {
         }
     }
 
+    @ViewBuilder
+    private var room: some View {
+        switch view {
+        case .whole, .seat:
+            RoomView3D(
+                settings: $document.project.settings, place: view == .seat ? .seat : .outside,
+                highlightedPiece: selectedPiece)
+        case .plan:
+            HStack(spacing: 0) {
+                drawing(.plan)
+                Divider()
+                drawing(.elevation)
+            }
+        }
+    }
+
+    private var listening: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            AuditionBar(
+                player: player, sampleRate: project.settings.sampleRate, result: project.result,
+                play: audition, busy: project.result == nil && validationMessage != nil)
+            if let message = validationMessage ?? editor.message {
+                Label(message, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout)
+            } else {
+                status.font(.caption).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+
     private func drawing(_ projection: RoomProjection) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(projection.title).font(.caption.bold()).foregroundStyle(.secondary).padding(
@@ -131,21 +175,9 @@ struct RoomEditorView: View {
         }
     }
 
-    @ViewBuilder
-    private var results: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Response").font(.headline)
-                status
-                Spacer()
-            }
-            AuditionBar(
-                player: player, sampleRate: project.settings.sampleRate, result: project.result,
-                play: audition,
-                busy: project.result == nil && validationMessage != nil)
-            if let message = validationMessage ?? editor.message {
-                Label(message, systemImage: "exclamationmark.circle").foregroundStyle(.red).font(.callout)
-            }
+    /// The response's charts, decay times and diagnostics.
+    private var response: some View {
+        Group {
             if let result = project.result, let summary = editor.summary {
                 HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -187,19 +219,25 @@ struct RoomEditorView: View {
     @ViewBuilder
     private var status: some View {
         if editor.isGenerating {
-            Text(project.result == nil ? "Generating…" : "Updating…").foregroundStyle(.secondary)
+            Text(project.result == nil ? "Working out how the room sounds…" : "Updating the sound…")
+                .foregroundStyle(.secondary)
         } else if project.result != nil {
-            if project.isResultFinal {
-                Text("Up to date").foregroundStyle(.green)
-            } else if project.isResultCurrent {
-                Text("Preview quality; the full response follows when editing pauses").foregroundStyle(
-                    .secondary)
-            } else {
-                Text("Out of date: the inputs have changed since it was generated").foregroundStyle(.orange)
+            HStack(spacing: 12) {
+                if project.isResultFinal {
+                    Text("The sound is up to date").foregroundStyle(.secondary)
+                } else if project.isResultCurrent {
+                    Text("Preview quality; the full response follows when editing pauses").foregroundStyle(
+                        .secondary)
+                } else {
+                    Text("Out of date: the inputs have changed since it was generated").foregroundStyle(
+                        .orange)
+                }
+                if !project.retainsResult {
+                    Text("Too large to keep in the document").foregroundStyle(.secondary)
+                }
             }
-            if !project.retainsResult {
-                Text("Too large to keep in the document").foregroundStyle(.secondary)
-            }
+        } else {
+            Text("Press Play to hear the room").foregroundStyle(.secondary)
         }
     }
 
@@ -259,6 +297,27 @@ struct RoomEditorView: View {
                 deliver(result)
                 write(result)
             }
+        }
+    }
+}
+
+extension FocusedValues {
+    /// The front window's choice of view, for the View menu.
+    @Entry var roomView: Binding<RoomView>?
+}
+
+/// The three views in the View menu, as Command-1 to Command-3.
+struct RoomViewCommands: Commands {
+    @FocusedValue(\.roomView) private var view
+
+    var body: some Commands {
+        CommandGroup(before: .toolbar) {
+            ForEach(Array(RoomView.allCases.enumerated()), id: \.element) { index, choice in
+                Button(choice.title) { view?.wrappedValue = choice }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                    .disabled(view == nil)
+            }
+            Divider()
         }
     }
 }

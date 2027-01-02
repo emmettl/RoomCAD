@@ -54,12 +54,14 @@ private func threeD(_ settings: RoomResponseSettings) -> (image: CGImage, captio
     viewport.show(settings)
     viewport.select(.surface(0))
     guard let renderer = viewport.renderer, let queue = viewport.commandQueue,
-        let image = renderer.snapshot(commandQueue: queue, width: 1920, height: 880, camera: viewport.camera)
+        let (image, _) = renderer.snapshot(
+            commandQueue: queue, width: 1920, height: 880, camera: viewport.camera, time: 0)
     else { return nil }
     return (image, viewport.caption ?? "")
 }
 
-/// The pulse crossing the room at three moments, and how long it took to solve and to draw.
+/// The pulse crossing the room at two moments, the second also from the seat, and how long it took to
+/// solve and to draw.
 @MainActor
 private func wave(_ settings: RoomResponseSettings) throws -> [(image: CGImage, caption: String)] {
     let viewport = RoomViewport()
@@ -67,21 +69,24 @@ private func wave(_ settings: RoomResponseSettings) throws -> [(image: CGImage, 
     guard let device = viewport.device, let queue = viewport.commandQueue, let scene = viewport.scene else {
         return []
     }
-    let renderer = try WaveRenderer(device: device)
+    let renderer = try RoomRenderer(device: device)
     renderer.setGeometry(scene.geometry)
+    renderer.isDimmed = true
     let started = ContinuousClock.now
     guard let recording = try WaveRecorder.record(settings) else { return [] }
     let solving = (ContinuousClock.now - started) / .milliseconds(1)
     renderer.setRecording(recording)
-    return [0.12, 0.3, 0.7].compactMap { fraction in
+    return [(0.12, RoomViewport.Place.outside), (0.3, .outside), (0.3, .seat)].compactMap { fraction, place in
         let time = recording.duration * fraction
+        viewport.look(from: place)
+        if let scene = viewport.scene { renderer.setGeometry(scene.geometry) }
         return renderer.snapshot(
-            commandQueue: queue, width: 1280, height: 800, camera: viewport.camera, time: time
+            commandQueue: queue, width: 1280, height: 800, camera: viewport.viewCamera, time: time
         )
         .map { image, seconds in
             func number(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(1))) }
             let caption =
-                "Wave after \(number(time * 1000)) ms; solved in \(number(solving)) ms, drawn in "
+                "\(place == .seat ? "From the seat" : "Wave") after \(number(time * 1000)) ms; solved in \(number(solving)) ms, drawn in "
                 + "\(number(seconds * 1000)) ms"
             print(caption)
             return (image, caption)

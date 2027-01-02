@@ -87,8 +87,9 @@ struct RoomScene {
         )
     }
 
-    /// The scene of `settings`' room, outlining the piece `highlighted`, if it has one by that ID.
-    init(settings: RoomResponseSettings, highlighted: UUID? = nil) {
+    /// The scene of `settings`' room, outlining the piece `highlighted`, if it has one by that ID. Seen from
+    /// a seat, the receivers are where the eye is and are left out.
+    init(settings: RoomResponseSettings, highlighted: UUID? = nil, showsReceivers: Bool = true) {
         let room = settings.room
         (mesh, names) = Self.surfaces(of: room)
         var scene = SceneGeometry()
@@ -147,7 +148,7 @@ struct RoomScene {
         scene.addSphere(
             centre: point(settings.source.position), radius: radius, colour: Self.sourceColour,
             pick: Item.source.pick)
-        for (index, receiver) in settings.receivers.enumerated() {
+        for (index, receiver) in settings.receivers.enumerated() where showsReceivers {
             let centre = point(receiver.position)
             scene.addSphere(
                 centre: centre, radius: radius, colour: Self.receiverColour, pick: Item.receiver(index).pick)

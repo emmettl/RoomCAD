@@ -30,6 +30,7 @@ struct RoomCADApp: App {
             RoomEditorView(document: file.$document, fileURL: file.fileURL)
         }
         .defaultSize(width: 1280, height: 820)
+        .commands { RoomViewCommands() }
     }
 }
 

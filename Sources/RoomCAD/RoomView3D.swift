@@ -10,21 +10,36 @@ import SwiftUI
 @MainActor
 @Observable
 final class RoomViewport: OrbitControlling {
-    var camera = OrbitCamera(target: .zero, distance: 10, azimuth: -2.45, elevation: 0.5)
+    enum Place { case outside, seat }
+
+    /// Where the room is seen from: outside, with the near walls cut away, or from the listener's seat.
+    private(set) var place = Place.outside
+    private var orbit = OrbitCamera(target: .zero, distance: 10, azimuth: -2.45, elevation: 0.5)
+    private var seat = SeatView(eye: .zero, facing: [1, 0, 0], size: [1, 1, 1])
+    /// The orbiting camera, or from a seat a stand-in whose movement turns the head.
+    var camera: OrbitCamera {
+        get { place == .seat ? SeatView.handle : orbit }
+        set {
+            if place == .seat { seat.steer(newValue) } else { orbit = newValue }
+        }
+    }
+    /// What the view is drawn with and clicks are traced from.
+    var viewCamera: OrbitCamera { place == .seat ? seat.camera : orbit }
+    /// The view's width over its height.
+    @ObservationIgnored private var aspectRatio: Float = 1.6
+    /// The camera as last framed, to tell whether it has been moved since.
+    @ObservationIgnored private var framed: OrbitCamera?
     /// What the last click selected, if anything.
     private(set) var selected: RoomScene.Item?
     private(set) var scene: RoomScene?
     @ObservationIgnored let device = MTLCreateSystemDefaultDevice()
-    @ObservationIgnored private(set) lazy var renderer: MeshRenderer? = device.flatMap {
-        try? MeshRenderer(device: $0)
-    }
-    /// Made when a wave is first shown.
-    @ObservationIgnored private(set) lazy var waveRenderer: WaveRenderer? = device.flatMap {
-        try? WaveRenderer(device: $0)
+    @ObservationIgnored private(set) lazy var renderer: RoomRenderer? = device.flatMap {
+        try? RoomRenderer(device: $0)
     }
     let wave = WavePlayer()
     @ObservationIgnored private(set) lazy var commandQueue = device?.makeCommandQueue()
     @ObservationIgnored private var shown: RoomResponseSettings?
+    @ObservationIgnored private var shownPlace = Place.outside
     /// The piece of air outlined, chosen in the inspector.
     @ObservationIgnored private var highlighted: UUID?
     /// The room size the camera was last framed for.
@@ -41,67 +56,119 @@ final class RoomViewport: OrbitControlling {
     /// Shows `settings`' room, outlining the piece `highlighted`, framing the camera on it the first time
     /// and whenever its size changes.
     func show(_ settings: RoomResponseSettings, highlighted: UUID? = nil) {
-        guard settings != shown || highlighted != self.highlighted else { return }
+        guard settings != shown || highlighted != self.highlighted || place != shownPlace else { return }
         shown = settings
+        shownPlace = place
         self.highlighted = highlighted
-        let scene = RoomScene(settings: settings, highlighted: highlighted)
+        let scene = RoomScene(
+            settings: settings, highlighted: highlighted, showsReceivers: place == .outside)
         self.scene = scene
         renderer?.setGeometry(scene.geometry)
-        if wave.isShown {
-            waveRenderer?.setGeometry(scene.geometry)
-            wave.update(settings)
-        }
+        wave.update(settings)
+        // The seat goes with the receivers, still looking the same way.
+        seat.eye = SIMD3<Float>(settings.listeningPoint)
         if framedSize != settings.room.size {
             framedSize = settings.room.size
-            frame()
+            frameOutside()
+            if place == .seat { faceSource() }
         }
         if let selected, !scene.contains(selected, settings: settings) { select(nil) }
     }
 
+    /// Moves between the seat, facing the source, and outside, where the camera was left.
+    func look(from place: Place) {
+        guard place != self.place else { return }
+        self.place = place
+        if place == .seat { faceSource() }
+        if let shown { show(shown, highlighted: highlighted) }
+    }
+
+    private func faceSource() {
+        guard let shown else { return }
+        seat = SeatView(
+            eye: SIMD3<Float>(shown.listeningPoint), facing: SIMD3<Float>(shown.source.position),
+            size: SIMD3<Float>(shown.room.size))
+    }
+
     /// Sends a pulse from the source and shows it crossing the room.
     func watchWave() {
-        guard let shown, let scene, let waveRenderer else { return }
-        waveRenderer.setGeometry(scene.geometry)
-        waveRenderer.highlighted = selected?.pick
-        wave.onRecording = { [weak self] in self?.waveRenderer?.setRecording($0) }
+        guard let shown, renderer != nil else { return }
+        wave.onRecording = { [weak self] in self?.renderer?.setRecording($0) }
         wave.show(shown)
     }
 
-    /// Frames the camera on the room from a three-quarter view above it.
+    /// Frames the whole room from a three-quarter view above it or, from the seat, faces the source.
     func frame() {
-        guard let size = framedSize else { return }
-        camera = Self.framing(SIMD3<Float>(size), aspectRatio: 1.6)
+        if place == .seat {
+            faceSource()
+        } else {
+            frameOutside()
+        }
     }
 
-    /// The shared three-quarter view, as close as it can be with every corner of the room within the
-    /// middle 85% of a view of the given aspect ratio.
+    private func frameOutside() {
+        guard let size = framedSize else { return }
+        orbit = Self.framing(SIMD3<Float>(size), aspectRatio: aspectRatio)
+        framed = orbit
+    }
+
+    /// Follows the view's shape, framing the room again unless the camera has been moved.
+    func resized(aspectRatio: Float) {
+        guard aspectRatio > 0, aspectRatio.isFinite, aspectRatio != self.aspectRatio else { return }
+        self.aspectRatio = aspectRatio
+        if orbit == framed { frameOutside() }
+    }
+
+    /// The shared three-quarter view, centred and as close as it can be with every corner of the room
+    /// within the middle 85% of a view of the given aspect ratio.
     static func framing(_ size: SIMD3<Float>, aspectRatio: Float) -> OrbitCamera {
         var camera = OrbitCamera.framing(Box(min: .zero, max: size))
         let corners = (0..<8).map { i in
             SIMD3<Float>(i & 1 == 0 ? 0 : size.x, i & 2 == 0 ? 0 : size.y, i & 4 == 0 ? 0 : size.z)
         }
-        camera.distance = 0.5 * simd_length(size)
-        while camera.distance < 600 {
+        /// The corners' extent across the view, or nil if any is behind the camera.
+        func extent(_ camera: OrbitCamera) -> (low: SIMD2<Float>, high: SIMD2<Float>)? {
             let projection = MeshRenderer.viewProjection(camera, aspectRatio: aspectRatio)
-            let fits = corners.allSatisfy { corner in
+            var low = SIMD2<Float>(repeating: .infinity)
+            var high = -low
+            for corner in corners {
                 let clip = projection * SIMD4(corner, 1)
-                return clip.w > 0 && abs(clip.x / clip.w) <= 0.85 && abs(clip.y / clip.w) <= 0.85
+                guard clip.w > 0 else { return nil }
+                let point = SIMD2(clip.x, clip.y) / clip.w
+                low = simd_min(low, point)
+                high = simd_max(high, point)
             }
-            if fits { break }
-            camera.distance *= 1.05
+            return (low, high)
         }
-        camera.distance = max(camera.distance, 3)
+        /// Near corners spread further than far ones, so the room's middle is not the picture's.
+        func centre(_ camera: inout OrbitCamera) {
+            guard let (low, high) = extent(camera) else { return }
+            let shift = (low + high) / 2 * camera.distance * tan(camera.fieldOfView / 2)
+            let forward = simd_normalize(camera.target - camera.eye)
+            let right = simd_normalize(simd_cross(forward, SIMD3(0, 0, 1)))
+            camera.target += right * shift.x * aspectRatio + simd_cross(right, forward) * shift.y
+        }
+        // Come in from far away, where centring is exact, a little at a time. Centring from close by
+        // overshoots, as the nearest corners then spread so much more than the others.
+        camera.distance = min(max(3 * simd_length(size) / min(aspectRatio, 1), 3), 600)
+        centre(&camera)
+        while camera.distance > 3 {
+            var closer = camera
+            closer.distance /= 1.03
+            centre(&closer)
+            guard let (low, high) = extent(closer), low.min() >= -0.85, high.max() <= 0.85 else { break }
+            camera = closer
+        }
         return camera
     }
 
     func select(_ item: RoomScene.Item?) {
         selected = item
         renderer?.highlighted = item?.pick
-        if wave.isShown { waveRenderer?.highlighted = item?.pick }
     }
 
     func click(ndc: SIMD2<Float>, aspectRatio: Float) {
-        let ray = camera.ray(ndc: ndc, aspectRatio: aspectRatio)
+        let ray = viewCamera.ray(ndc: ndc, aspectRatio: aspectRatio)
         select(
             scene?.geometry.pick(origin: ray.origin, direction: ray.direction).flatMap(RoomScene.Item.init))
     }
@@ -152,7 +219,7 @@ final class RoomViewport: OrbitControlling {
     /// A press on the source, a receiver, a zone or an opening selects it and drags it. With Command, a
     /// press on a box's or a floor plan's wall, floor or ceiling selects it to push or pull.
     func beginDrag(ndc: SIMD2<Float>, aspectRatio: Float, modifiers: DragModifiers) -> Bool {
-        let ray = camera.ray(ndc: ndc, aspectRatio: aspectRatio)
+        let ray = viewCamera.ray(ndc: ndc, aspectRatio: aspectRatio)
         guard let shown,
             let item = scene?.geometry.pick(origin: ray.origin, direction: ray.direction).flatMap(
                 RoomScene.Item.init)
@@ -186,7 +253,7 @@ final class RoomViewport: OrbitControlling {
     /// over its surface, and a resize moves its nearest corner. Changes that would leave the room, or
     /// make a zone overlap another, are ignored.
     func drag(ndc: SIMD2<Float>, aspectRatio: Float, modifiers: DragModifiers) {
-        let ray = camera.ray(ndc: ndc, aspectRatio: aspectRatio)
+        let ray = viewCamera.ray(ndc: ndc, aspectRatio: aspectRatio)
         if let pushing {
             // How far along the surface's normal the pointer's ray passes closest: the push, out of
             // the room, is the opposite of that.
@@ -291,10 +358,12 @@ final class RoomViewport: OrbitControlling {
         return t > 0 ? origin + direction * t : nil
     }
 
-    /// The material of the selected surface, if a surface is selected.
-    var selectedMaterial: SurfaceMaterial? {
-        guard case .surface(let index) = selected else { return nil }
-        return shown?.surfaceMaterial(index)
+    /// The selected surface's name, area and material, if a surface is selected.
+    var selectedSurface: (name: String, area: Double, material: SurfaceMaterial)? {
+        guard case .surface(let index) = selected, let scene, index < scene.names.count,
+            let material = shown?.surfaceMaterial(index)
+        else { return nil }
+        return (scene.names[index], scene.mesh.materialAreas[index], material)
     }
 
     /// Gives the selected surface a published material's absorption, and its scattering where one is
@@ -328,82 +397,92 @@ extension RoomScene {
     }
 }
 
-/// The room in 3D, with a caption naming what was clicked. Drag to orbit, shift-drag to pan, pinch or
-/// scroll to zoom, click a surface, zone or point to select it.
+/// The room filling the view, from outside or from the listener's seat, with what was clicked named over
+/// it. Drag to look round, shift-drag to pan, pinch or scroll to zoom, click a surface, zone or point to
+/// select it.
 struct RoomView3D: View {
     @Binding var settings: RoomResponseSettings
+    let place: RoomViewport.Place
     /// A piece of air to outline.
     var highlightedPiece: UUID? = nil
     @State private var viewport = RoomViewport()
+    @State private var helps = false
+
+    private static let help = """
+        Drag to look round, and pinch or turn the wheel to zoom. Outside the room, Shift-drag to pan.
+
+        Click a surface to see what it is made of and change it.
+
+        Drag the source, a receiver, a zone or an opening to move it. Hold Option to raise or lower it, or \
+        Command to resize a zone or an opening.
+
+        Command-drag a wall, floor or ceiling to push or pull it.
+        """
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
+        ZStack {
             if viewport.renderer != nil {
                 RoomMetalView(viewport: viewport, settings: settings)
+                    .accessibilityElement()
+                    .accessibilityLabel(
+                        place == .seat ? "The room from the listener's seat" : "The whole room"
+                    )
+                    .accessibilityValue(viewport.caption ?? "")
             } else {
                 Text("3D view needs a Metal device").foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            VStack(alignment: .leading, spacing: 8) {
-                if viewport.wave.isShown {
-                    WaveBar(player: viewport.wave, listener: settings.receivers.first?.name ?? "")
-                }
-                HStack(alignment: .bottom) {
-                    HStack(spacing: 8) {
-                        Text(
-                            viewport.caption
-                                ?? "Drag to orbit, shift-drag to pan, pinch to zoom; click to select. Drag a point, zone or "
-                                + "opening to move it, with Option to raise or lower it, or with Command to resize it; "
-                                + "Command-drag a wall, floor or ceiling to push or pull it"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(viewport.caption == nil ? .secondary : .primary)
-                        if viewport.selectedMaterial != nil {
-                            Menu("Material") {
-                                ForEach(
-                                    MaterialPresets.categories(of: MaterialPresets.absorption), id: \.self
-                                ) {
-                                    category in
-                                    Menu(category) {
-                                        ForEach(MaterialPresets.absorption.filter { $0.category == category })
-                                        {
-                                            preset in
-                                            Button(preset.name) { viewport.applyToSelected(preset) }
-                                        }
-                                    }
-                                }
-                            }
-                            .menuStyle(.borderlessButton)
-                            .fixedSize()
-                            .help(
-                                "Give this surface a material with published absorption, and scattering where one is assigned"
-                            )
-                        }
-                    }
-                    .padding(6)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-                    Spacer()
-                    if !viewport.wave.isShown {
-                        Button("Watch a Pulse", systemImage: "dot.radiowaves.left.and.right") {
-                            viewport.watchWave()
-                        }
-                        .disabled(viewport.renderer == nil)
-                        .help("Watch a pulse of sound leave the source and cross the room, slowed down")
-                    }
-                    Button("Reset View", systemImage: "arrow.counterclockwise") { viewport.frame() }
-                        .labelStyle(.iconOnly)
-                        .help("Frame the whole room again")
-                }
-            }
-            .padding(8)
+            overlay.environment(\.colorScheme, .dark)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             viewport.show(settings, highlighted: highlightedPiece)
+            viewport.look(from: place)
             viewport.onEdit = { settings = $0 }
         }
         .onChange(of: settings) { viewport.show(settings, highlighted: highlightedPiece) }
+        .onChange(of: place) { viewport.look(from: place) }
         .onDisappear { viewport.wave.close() }
         .onChange(of: highlightedPiece) { viewport.show(settings, highlighted: highlightedPiece) }
+    }
+
+    private var overlay: some View {
+        VStack(alignment: .trailing, spacing: 8) {
+            if let surface = viewport.selectedSurface {
+                SurfaceCard(
+                    name: surface.name, area: surface.area, material: surface.material,
+                    choose: { viewport.applyToSelected($0) }, close: { viewport.select(nil) })
+            }
+            Spacer(minLength: 0)
+            if viewport.wave.isShown {
+                WaveBar(player: viewport.wave, listener: settings.receivers.first?.name ?? "")
+            }
+            HStack(spacing: 8) {
+                if viewport.selectedSurface == nil, let caption = viewport.caption {
+                    Text(caption).font(.caption)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                }
+                Spacer()
+                if !viewport.wave.isShown {
+                    Button("Watch a Pulse", systemImage: "dot.radiowaves.left.and.right") {
+                        viewport.watchWave()
+                    }
+                    .disabled(viewport.renderer == nil)
+                    .help("Watch a pulse of sound leave the source and cross the room, slowed down")
+                }
+                Button("Reset View", systemImage: "arrow.counterclockwise") { viewport.frame() }
+                    .labelStyle(.iconOnly)
+                    .help(place == .seat ? "Face the source again" : "Frame the whole room again")
+                Button("How to Use This View", systemImage: "questionmark") { helps.toggle() }
+                    .labelStyle(.iconOnly)
+                    .help("How to look round and edit the room here")
+                    .popover(isPresented: $helps) {
+                        Text(Self.help).font(.callout).padding().frame(width: 320)
+                    }
+            }
+        }
+        .padding(12)
     }
 }
 
@@ -429,7 +508,10 @@ private struct RoomMetalView: NSViewRepresentable {
     func updateNSView(_ view: OrbitControlView, context: Context) {
         // Settings, selection or a reset camera may have changed.
         let wave = viewport.wave
-        _ = (viewport.camera, viewport.selected, settings, wave.isShown, wave.recording?.duration, wave.time)
+        _ = (
+            viewport.viewCamera, viewport.selected, settings, wave.isShown, wave.recording?.duration,
+            wave.time
+        )
         if view.isPaused == wave.isPlaying {
             view.enableSetNeedsDisplay = !wave.isPlaying
             view.isPaused = !wave.isPlaying
@@ -443,7 +525,10 @@ private struct RoomMetalView: NSViewRepresentable {
 
         init(viewport: RoomViewport) { self.viewport = viewport }
 
-        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.needsDisplay = true }
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            if size.height > 0 { viewport.resized(aspectRatio: Float(size.width / size.height)) }
+            view.needsDisplay = true
+        }
 
         func draw(in view: MTKView) {
             guard let renderer = viewport.renderer, let queue = viewport.commandQueue,
@@ -451,16 +536,11 @@ private struct RoomMetalView: NSViewRepresentable {
                 let commandBuffer = queue.makeCommandBuffer(), view.drawableSize.height > 0
             else { return }
             let aspectRatio = Float(view.drawableSize.width / view.drawableSize.height)
-            if viewport.wave.isShown, let waveRenderer = viewport.waveRenderer {
-                viewport.wave.tick(CACurrentMediaTime())
-                waveRenderer.encode(
-                    into: commandBuffer, descriptor: descriptor, camera: viewport.camera,
-                    aspectRatio: aspectRatio, time: viewport.wave.time)
-            } else {
-                renderer.encode(
-                    into: commandBuffer, descriptor: descriptor, camera: viewport.camera,
-                    aspectRatio: aspectRatio)
-            }
+            viewport.wave.tick(CACurrentMediaTime())
+            renderer.isDimmed = viewport.wave.isShown
+            renderer.encode(
+                into: commandBuffer, descriptor: descriptor, camera: viewport.viewCamera,
+                aspectRatio: aspectRatio, time: viewport.wave.time)
             commandBuffer.present(drawable)
             commandBuffer.commit()
         }
